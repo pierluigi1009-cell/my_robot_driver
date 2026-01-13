@@ -17,19 +17,22 @@ class MyBotOdom(Node):
         self.meters_per_tick = self.revs_per_tick * 2 * math.pi * self.wheel_radius
 
         # GPIO 
-        
         self.sensor_l = DigitalInputDevice(17, pull_up=False)
         self.sensor_r = DigitalInputDevice(27, pull_up=False)
         
-        self.ticks_left = 0
-        self.ticks_right = 0
+        # Compteurs sne jamais remettre à zero
+        self.signed_ticks_left = 0
+        self.signed_ticks_right = 0
+        
+        # Pour calculer la différence
+        self.last_signed_ticks_left = 0
+        self.last_signed_ticks_right = 0
         
         self.sensor_l.when_activated = self.on_tick_l
         self.sensor_r.when_activated = self.on_tick_r
 
         # LOGIQUE 
         # 1 (True) = Avance, 0 (False) = Recule
-        # On met par défaut à 1 en attendant
         self.is_left_forward = True 
         self.is_right_forward = True
 
@@ -45,14 +48,20 @@ class MyBotOdom(Node):
         self.create_subscription(Twist, 'cmd_vel', self.cmd_vel_callback, 10)
         self.create_timer(1.0/30.0, self.update_odom)
 
+    #  On applique le sens DIRECTEMENT au moment du tick 
     def on_tick_l(self):
-        self.ticks_left += 1
+        if self.is_left_forward:
+            self.signed_ticks_left += 1
+        else:
+            self.signed_ticks_left -= 1
 
     def on_tick_r(self):
-        self.ticks_right += 1
+        if self.is_right_forward:
+            self.signed_ticks_right += 1
+        else:
+            self.signed_ticks_right -= 1
 
     def cmd_vel_callback(self, msg):
-        
         linear = msg.linear.x
         angular = msg.angular.z
         
@@ -60,8 +69,7 @@ class MyBotOdom(Node):
         v_left_req = linear - (angular * self.wheel_base / 2.0)
         v_right_req = linear + (angular * self.wheel_base / 2.0)
 
-        # ogique booléenne 
-      
+        # Logique booléenne 
         self.is_left_forward = (v_left_req >= 0)
         self.is_right_forward = (v_right_req >= 0)
 
@@ -70,28 +78,30 @@ class MyBotOdom(Node):
         dt = (current_time - self.last_time).nanoseconds / 1e9
         self.last_time = current_time
         
-        # Récupération des ticks
-        delta_ticks_l = self.ticks_left
-        delta_ticks_r = self.ticks_right
-        self.ticks_left = 0
-        self.ticks_right = 0
+        # Calcul du delta basé sur les compteurs signés 
+        curr_l = self.signed_ticks_left
+        curr_r = self.signed_ticks_right
         
-        # Conversion Booléen -> Math
-        # Si True -> +1, Si False -> -1
-        dir_l = 1 if self.is_left_forward else -1
-        dir_r = 1 if self.is_right_forward else -1
+        # Le delta contient déjà le signe 
+        delta_ticks_l = curr_l - self.last_signed_ticks_left
+        delta_ticks_r = curr_r - self.last_signed_ticks_right
         
-        # Calcul de distance
-        d_left = delta_ticks_l * self.meters_per_tick * dir_l
-        d_right = delta_ticks_r * self.meters_per_tick * dir_r
+        # Sauvegarde pour le prochain tour
+        self.last_signed_ticks_left = curr_l
+        self.last_signed_ticks_right = curr_r
+        
+        # Calcul de distance 
+        d_left = delta_ticks_l * self.meters_per_tick
+        d_right = delta_ticks_r * self.meters_per_tick
         
         # Cinématique & Publication
         d_center = (d_right + d_left) / 2.0
         d_theta = (d_right - d_left) / self.wheel_base
         
         if dt > 0:
-            self.x += d_center * math.cos(self.th)
-            self.y += d_center * math.sin(self.th)
+            # On utilise l'angle moyen durant le déplacement pour plus de précision
+            self.x += d_center * math.cos(self.th + d_theta / 2.0)
+            self.y += d_center * math.sin(self.th + d_theta / 2.0)
             self.th += d_theta
             
             v_lin = d_center / dt
@@ -110,6 +120,7 @@ class MyBotOdom(Node):
         t.child_frame_id = 'base_footprint'
         t.transform.translation.x = self.x
         t.transform.translation.y = self.y
+        t.transform.translation.z = 0.0 # Toujours 0 en 2D
         t.transform.rotation.z = qz
         t.transform.rotation.w = qw
         self.tf_broadcaster.sendTransform(t)
@@ -121,6 +132,7 @@ class MyBotOdom(Node):
         odom.child_frame_id = 'base_footprint'
         odom.pose.pose.position.x = self.x
         odom.pose.pose.position.y = self.y
+        odom.pose.pose.position.z = 0.0
         odom.pose.pose.orientation.z = qz
         odom.pose.pose.orientation.w = qw
         odom.twist.twist.linear.x = v_lin
