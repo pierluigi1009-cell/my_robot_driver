@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
@@ -16,9 +17,13 @@ class MyBotOdom(Node):
         self.revs_per_tick = 0.02218 
         self.meters_per_tick = self.revs_per_tick * 2 * math.pi * self.wheel_radius
 
-        # GPIO 
+        # GPIO
+        # Déclaration des capteurs avec gpiozero DigitalInputDevice initialise le thread
         self.sensor_l = DigitalInputDevice(17, pull_up=False)
         self.sensor_r = DigitalInputDevice(27, pull_up=False)
+        #définition de l'evenment appelant la fonction de comptage + ou - 1 tick 
+        self.sensor_l.when_activated = self.on_tick_l
+        self.sensor_r.when_activated = self.on_tick_r
         
         # Compteurs sne jamais remettre à zero
         self.signed_ticks_left = 0
@@ -28,8 +33,7 @@ class MyBotOdom(Node):
         self.last_signed_ticks_left = 0
         self.last_signed_ticks_right = 0
         
-        self.sensor_l.when_activated = self.on_tick_l
-        self.sensor_r.when_activated = self.on_tick_r
+        
 
         # LOGIQUE 
         # 1 (True) = Avance, 0 (False) = Recule
@@ -48,7 +52,7 @@ class MyBotOdom(Node):
         self.create_subscription(Twist, 'cmd_vel', self.cmd_vel_callback, 10)
         self.create_timer(1.0/30.0, self.update_odom)
 
-    #  On applique le sens DIRECTEMENT au moment du tick 
+    #  On applique le sens direct au moment du tick 
     def on_tick_l(self):
         if self.is_left_forward:
             self.signed_ticks_left += 1
@@ -64,11 +68,9 @@ class MyBotOdom(Node):
     def cmd_vel_callback(self, msg):
         linear = msg.linear.x
         angular = msg.angular.z
-        
         # On regarde la vitesse théorique demandée pour chaque roue
         v_left_req = linear - (angular * self.wheel_base / 2.0)
         v_right_req = linear + (angular * self.wheel_base / 2.0)
-
         # Logique booléenne 
         self.is_left_forward = (v_left_req >= 0)
         self.is_right_forward = (v_right_req >= 0)
